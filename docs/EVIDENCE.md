@@ -20,8 +20,10 @@
 | 리뷰 후 test → fix | RED 커밋 `b7eba33` 확인. GREEN 수정은 작업 폴더에서 검증했으며, 사용자 fix 커밋은 아직 없다. |
 | AGENTS.md, 개발 계획, README | `AGENTS.md`와 `docs/PLAN.md`가 기능 커밋보다 먼저 존재한다. [README](../README.md)에 설치·환경 변수·실행 명령이 있으며 실제 커밋에 포함해야 한다. |
 | Secret | `.env`의 Git 제외 및 미추적 상태를 확인했다. 로컬에서 도달 가능한 Git 객체 111개와 Git에 포함될 수 있는 작업 파일을 대상으로 검사한 현재 키 값과 공급자 토큰 패턴의 일치는 0건이었다. [STEP 8-1 리뷰](REVIEW.md)에서 기록한 노출 키의 폐기·교체 여부는 미확인이다. |
-| Docker와 Workflow | 예시 환경으로 Compose 설정을 렌더링했다. 로컬 테스트에서 PR 테스트, Test → Build → Deploy 의존성, Secret 범위 및 Rollback 계약을 확인했다. YAML을 파싱해 네트워크 격리 pytest 명령과 실패 실험의 기본값을 확인했다. Fake Docker CLI는 잘못된 SHA를 거부하고 이전 이미지로 돌아가면서 볼륨 삭제 명령을 사용하지 않았다. 실제 Docker 엔진 및 원격 Workflow 실행은 미확인이다. |
+| Docker와 Workflow | 예시 환경으로 Compose 설정을 렌더링했다. 로컬 테스트에서 PR 테스트, Test → Build → Deploy 의존성, Secret 범위 및 Rollback 계약을 확인했다. 실패 실험은 전용 브랜치 Push로 실행하도록 구성했다. Fake Docker CLI는 잘못된 SHA를 거부하고 이전 이미지로 돌아가면서 볼륨 삭제 명령을 사용하지 않았다. 실제 Docker 엔진 및 원격 Workflow 실행은 미확인이다. |
 | Working Tree | 변경·미추적 파일이 있다. 새 Workflow, Docker 파일, 앱 구현과 의존성은 사용자 커밋 전에는 runner가 읽을 수 없다. |
+
+전용 브랜치 Push 방식으로 변경한 뒤에는 Workflow 계약 테스트를 포함해 전체 pytest **63개가 통과**했다. 이 변경에 대한 원격 Actions 실행과 실패 커밋 Push는 아직 수행하지 않았다.
 
 ## PR 설명 초안
 
@@ -74,25 +76,38 @@ docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/taxi"}}
 ### 배포 환경 준비
 
 - 저장소 Actions secrets에 `DOCKERHUB_USERNAME`과 이미지 push/pull 권한이 있는 `DOCKERHUB_TOKEN`을 등록한다. Actions variables의 `DOCKERHUB_REPOSITORY`에는 계정 접두어를 뺀 Docker Hub Repository 이름을 등록한다.
-- `production` Environment에서 `FACTCHAT_API_KEY`를 Secret으로 등록하고, `FACTCHAT_API_URL`, `FACTCHAT_MODEL`은 Variables에 등록한다. 키를 비워 둔 환경은 Fallback으로 동작한다.
+- `production` Environment의 **Deployment branches and tags**에서 `main`만 허용한다. `FACTCHAT_API_KEY`는 해당 Environment의 Secret에 등록하고, `FACTCHAT_API_URL`, `FACTCHAT_MODEL`은 Variables에 등록한다. 키를 비워 둔 환경은 Fallback으로 동작한다.
 - 배포 Linux x64 호스트에 Python 3.11 이상, Docker와 Compose 플러그인을 설치한다. 저장소 전용 self-hosted runner에 `taxi-deploy` 레이블을 추가하고 Docker 접근 권한을 확인한다. 필요한 경우 `production` 승인자를 설정한다.
 - 같은 `TAXI_COMPOSE_PROJECT`로 재배포한다. 기본 프로젝트 이름은 `taxi-demand-advisor`다. 기본 바인딩은 `127.0.0.1:8000`이므로 실제 접근 주소는 서버의 프록시나 네트워크 설정으로 확인한다. 볼륨 삭제 명령은 사용하지 않는다.
 
 ## 의도적 실패 실험, 복구 및 영속성 확인
 
-**Version A가 배포됐고 기준 이력·지표·볼륨 이름을 확보한 다음에만 실행한다.** 원격 실험 전에 대상 브랜치와 실행 방식, 복구 절차를 검토하고 별도 승인을 받는다.
+**업데이트된 Workflow로 Version A가 배포됐고 기준 이력·지표·볼륨 이름을 확보한 다음에만 실행한다.** 원격 실험 전에 `production` Environment가 `main`만 허용하는지 확인하고 `ci/test-gate` Push를 별도로 승인받는다. 브랜치 보호 규칙은 그대로 적용한다.
 
-1. Actions의 `Taxi CI/CD → Run workflow`에서 **main**을 선택하고 `simulate_test_failure=true`로 실행한다. CLI 명령은 `gh workflow run ci-cd.yml --ref main -F simulate_test_failure=true`다. runner의 임시 체크아웃에만 실패 테스트 하나를 만들므로 Git에 실패 파일이나 실패 커밋이 남지 않는다.
-2. 같은 main 수동 실행에서 옵션이 `false`라면 Build·Deploy가 실행 대상이다. 실험에서는 Test **Failure**, Build·Deploy **Skipped**, 로그의 `Intentional deployment gate drill`을 확인한다. PR에서 브랜치 조건으로 건너뛰어진 Build·Deploy는 실험 증빙으로 쓰지 않는다.
-3. 실험 직후 `/health`가 계속 Version A의 SHA인지 확인하고, 기준 이력·지표와 Named Volume이 그대로인지 비교한다.
-4. 옵션을 기본값 `false`로 두면 실험이 해제된다. **Version B**에는 새 SHA가 필요하므로 실험 증빙 문서에 결과를 추가하는 정상 PR을 승인 후 Push·병합한다. 또는 과제에서 실패 커밋을 별도로 요구한다면 보호 규칙을 확인하고 새로 승인받은 뒤 실험 절차를 정하며, 실제 실패 커밋의 철회에는 `git revert`를 사용한다.
-5. 새 main 실행에서 Test·Build·Deploy 성공과 새 `/health` SHA를 확인한다. Version B에서 새 추천을 생성하기 **전에** Version A와 같은 요청 ID의 이력, 누적 지표, `/var/lib/taxi`에 마운트된 Named Volume 이름을 비교한다.
+1. Version A의 전체 SHA에서 `ci/test-gate` 브랜치를 만든다. 테스트 파일 한 개로 실패 커밋을 작성하고, 승인 후 그 브랜치에만 Push한다.
+
+   ```powershell
+   git switch -c ci/test-gate <Version_A_SHA>
+   @'
+   def test_intentional_ci_gate_failure():
+       assert False, "Intentional deployment gate drill"
+   '@ | Set-Content -LiteralPath tests/test_ci_gate_experiment.py -Encoding UTF8
+   python -m pytest tests/test_ci_gate_experiment.py
+   git add -- tests/test_ci_gate_experiment.py
+   git commit -m "test: intentionally fail deployment gate drill"
+   git push -u origin ci/test-gate
+   ```
+
+2. GitHub Actions에서 이 **push** 실행과 실패 커밋 SHA를 연다. `ci/test-gate`는 Build·Deploy의 Job 조건을 만족하므로 정상적인 실험에서는 Test **Failure**, Build·Deploy **Skipped**가 단계 의존성으로 나타난다. 실패 로그에 `Intentional deployment gate drill`이 있는지 확인한다. Test가 예상과 달리 통과하면 Build 첫 단계에서 이미지 게시 전에 중단한다.
+3. 실험 직후 `/health`가 계속 Version A의 SHA인지 확인하고, 기준 이력·지표와 Named Volume이 그대로인지 비교한다. 실패 커밋을 `main`에 병합하지 않는다.
+4. `ci/test-gate`에서 `git revert <실패_커밋_SHA>`로 실패 테스트를 제거한다. 실험 브랜치의 복구 커밋을 원격에 반영할 때도 승인을 받는다. 이 브랜치에서 Test가 다시 통과하면 안전 장치가 Build의 이미지 게시를 차단한다.
+5. **Version B**는 실험 결과를 증빙 문서에 기록하는 정상 PR을 `main`에 병합해 배포한다. 승인 후 Push·병합하고, 새 main 실행에서 Test·Build·Deploy 성공과 새 `/health` SHA를 확인한다. 새 추천을 생성하기 전에 Version A와 같은 요청 ID의 이력, 누적 지표와 `/var/lib/taxi` Named Volume 이름을 비교한다.
 
 ## 스크린샷 체크리스트
 
 | 증빙 | 촬영할 화면 |
 |---|---|
-| 필수 1. Test 실패 및 Build/Deploy Skipped | 승인한 main 실험의 Actions Summary 및 의도된 테스트 실패 로그. 같은 시점의 Version A Health Check도 보관한다. |
+| 필수 1. Test 실패 및 Build/Deploy Skipped | 승인한 `ci/test-gate` Push의 Actions Summary, 실패 커밋 SHA와 의도된 테스트 실패 로그. 같은 시점의 Version A Health Check도 보관한다. |
 | 필수 2. Test/Build/Deploy 성공 | 정상 main 배포의 Actions Summary. 세 Job의 상태와 실행 SHA가 보이도록 한다. |
 | 필수 3. 실제 웹 서비스 | 배포 URL과 추천이 표시된 대시보드. 시뮬레이션 데이터 표시와 추천 출처를 함께 캡처한다. |
 | PR 및 TDD | PR Checks와 Merge 화면, test → feat 및 test → fix Git 이력. |

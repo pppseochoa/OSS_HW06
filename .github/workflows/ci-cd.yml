@@ -4,13 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
-  workflow_dispatch:
-    inputs:
-      simulate_test_failure:
-        description: Intentionally fail one temporary test to verify the deployment gate
-        type: boolean
-        default: false
+    branches: [main, ci/test-gate]
 
 permissions:
   contents: read
@@ -30,13 +24,6 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
-      - name: Add temporary gate test for a manual drill
-        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.simulate_test_failure }}
-        run: |
-          cat > tests/test_ci_gate_experiment.py <<'PY'
-          def test_intentional_ci_gate_failure():
-              assert False, "Intentional deployment gate drill"
-          PY
       - name: Run pytest without network access
         env:
           FACTCHAT_API_KEY: ""
@@ -48,10 +35,17 @@ jobs:
   build:
     name: Build
     needs: test
-    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    if: >-
+      ${{ github.event_name == 'push' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/test-gate') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
+      - name: Stop a drill that unexpectedly passed before publishing an image
+        if: ${{ github.ref == 'refs/heads/ci/test-gate' }}
+        run: |
+          echo 'The gate drill expected a failing test. No image will be published.'
+          exit 1
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
@@ -78,7 +72,9 @@ jobs:
   deploy:
     name: Deploy
     needs: build
-    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    if: >-
+      ${{ github.event_name == 'push' &&
+          (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/ci/test-gate') }}
     runs-on: [self-hosted, linux, x64, taxi-deploy]
     timeout-minutes: 15
     environment: production
