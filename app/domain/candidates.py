@@ -32,3 +32,12 @@ def filter_candidates_by_distance(driver_position, candidates, max_distance_km):
             eligible_candidates.append(candidate)
 
     return eligible_candidates
+
+
+def filter_candidates_by_travel_time(candidates, max_travel_time_minutes):
+    """Keep candidates whose estimated travel time is within the limit in minutes."""
+    return [
+        candidate
+        for candidate in candidates
+        if candidate["travel_time_minutes"] <= max_travel_time_minutes
+    ]
