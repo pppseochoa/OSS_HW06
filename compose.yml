@@ -1,0 +1,37 @@
+name: ${TAXI_COMPOSE_PROJECT:-taxi-demand-advisor}
+
+services:
+  web:
+    image: ${TAXI_IMAGE:-taxi-demand-advisor:local}
+    build:
+      context: .
+      args:
+        GIT_COMMIT_SHA: ${GIT_COMMIT_SHA:-local}
+    ports:
+      - "${TAXI_BIND_ADDRESS:-127.0.0.1}:${TAXI_PORT:-8000}:8000"
+    environment:
+      TAXI_DB_PATH: /var/lib/taxi/taxi.sqlite3
+      FACTCHAT_API_KEY: "${FACTCHAT_API_KEY:-}"
+      FACTCHAT_API_URL: "${FACTCHAT_API_URL:-}"
+      FACTCHAT_MODEL: "${FACTCHAT_MODEL:-}"
+    volumes:
+      - taxi_data:/var/lib/taxi
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import json, urllib.request;
+          response = urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=3);
+          health = json.load(response);
+          raise SystemExit(0 if response.status == 200 and health.get("status") == "ok"
+          and health.get("database") == "ok" else 1)
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+volumes:
+  taxi_data:

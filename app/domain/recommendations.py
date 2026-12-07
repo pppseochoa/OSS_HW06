@@ -1,6 +1,37 @@
 def validate_recommendations(payload, candidate_regions):
-    """Temporary pass-through for the decoded recommendation payload."""
-    return payload["recommendations"], 0
+    """Return up to three valid recommendations and the number of invalid items."""
+    if (
+        not isinstance(payload, dict)
+        or set(payload) != {"recommendations"}
+        or not isinstance(payload["recommendations"], list)
+    ):
+        raise ValueError("Expected a JSON object containing a recommendations array.")
+
+    recommendations = []
+    discarded_count = 0
+    seen_regions = set()
+    for item in payload["recommendations"]:
+        if not isinstance(item, dict) or set(item) != {"region", "reason"}:
+            discarded_count += 1
+            continue
+
+        region = item["region"]
+        reason = item["reason"]
+        if (
+            not isinstance(region, str)
+            or not region.strip()
+            or region not in candidate_regions
+            or region in seen_regions
+            or not isinstance(reason, str)
+            or not reason.strip()
+        ):
+            discarded_count += 1
+            continue
+
+        seen_regions.add(region)
+        recommendations.append(item)
+
+    return recommendations[:3], discarded_count
 
 
 def fallback_recommendations(eligible_candidates):
@@ -16,12 +47,16 @@ def fallback_recommendations(eligible_candidates):
 
     recommendations = []
     for candidate in ranked_candidates[:3]:
-        score = candidate["reference_score"]
-        distance_km = candidate["distance_km"]
         recommendations.append(
             {
                 "region": candidate["region_id"],
-                "reason": f"모의 수요 점수 {score}/100, 직선거리 {distance_km:.2f}km입니다.",
+                "reason": format_recommendation_reason(
+                    candidate["reference_score"], candidate["distance_km"]
+                ),
             }
         )
     return recommendations
+
+
+def format_recommendation_reason(score: int, distance_km: float) -> str:
+    return f"모의 수요 점수 {score}/100, 직선거리 {distance_km:.2f}km입니다."

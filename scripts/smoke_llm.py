@@ -1,37 +1,18 @@
 """Manually check ChatKHU recommendations from the project root."""
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from http.client import HTTPException
-from math import asin, cos, radians, sin, sqrt
 from os import getenv
-from pathlib import Path
 from urllib.error import HTTPError
 
-from app.domain.candidates import (
-    EARTH_RADIUS_KM,
-    filter_candidates_by_distance,
-    validate_location,
-)
+from app.domain.patterns import SEOUL_TIME, load_patterns, select_region_candidates, time_band_for
 from app.domain.recommendations import fallback_recommendations, validate_recommendations
 from app.llm import LLMClient
 
 
-REGIONS_PATH = Path(__file__).resolve().parents[1] / "resources" / "regions.json"
-SEOUL_TIME = timezone(timedelta(hours=9), "Asia/Seoul")
 ORIGIN_REGION = "gangnam"
 MAX_DISTANCE_KM = 6.0
-
-
-def distance_km(origin_coordinates, candidate_coordinates):
-    """Calculate payload distances for rows retained by the existing distance filter."""
-    origin_lat, origin_lon = map(radians, origin_coordinates)
-    candidate_lat, candidate_lon = map(radians, candidate_coordinates)
-    haversine = (
-        sin((candidate_lat - origin_lat) / 2) ** 2
-        + cos(origin_lat) * cos(candidate_lat) * sin((candidate_lon - origin_lon) / 2) ** 2
-    )
-    return 2 * EARTH_RADIUS_KM * asin(sqrt(min(haversine, 1.0)))
 
 
 class SmokeClient(LLMClient):
@@ -83,26 +64,11 @@ class SmokeClient(LLMClient):
 
 
 def build_smoke_report(now):
-    data = json.loads(REGIONS_PATH.read_text(encoding="utf-8"))
-    regions = {row["region_id"]: row for row in data["regions"]}
-    validate_location(ORIGIN_REGION, regions)
+    data, regions = load_patterns()
     origin = regions[ORIGIN_REGION]
     seoul_now = now.astimezone(SEOUL_TIME)
-    clock_time = seoul_now.strftime("%H:%M")
-    time_band = next(
-        band["id"] for band in data["time_bands"] if band["start"] <= clock_time < band["end"]
-    )
-    nearby = filter_candidates_by_distance(origin["coordinates"], regions.values(), MAX_DISTANCE_KM)
-    candidates = [
-        {
-            "region_id": row["region_id"],
-            "name": row["name"],
-            "distance_km": distance_km(origin["coordinates"], row["coordinates"]),
-            "reference_score": row["reference_scores"][time_band],
-        }
-        for row in nearby
-        if row["region_id"] != ORIGIN_REGION and time_band in row["reference_scores"]
-    ]
+    time_band = time_band_for(seoul_now, data["time_bands"])
+    candidates = select_region_candidates(regions, ORIGIN_REGION, MAX_DISTANCE_KM, time_band)
 
     location = {"region": ORIGIN_REGION, "name": origin["name"]}
     client = SmokeClient(current_location=location, time_band=time_band)

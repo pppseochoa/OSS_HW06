@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#142b2a">
+  <title>Taxi Demand Advisor</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='dashboard.css') }}">
+  <script src="{{ url_for('static', path='dashboard.js') }}" defer></script>
+</head>
+<body>
+  <header class="page-header">
+    <div class="shell">
+      <h1>Taxi Demand Advisor</h1>
+      <p>서울 영업 지역 추천</p>
+    </div>
+  </header>
+  <main class="shell">
+    <div class="dashboard">
+      <section class="panel setup" aria-labelledby="setup-heading">
+        <h2 id="setup-heading">추천 조건</h2>
+        <form id="recommendation-form">
+          <label for="current-location">현재 위치</label>
+          <select id="current-location" name="current_location" required>
+            {% for region in regions %}
+            <option value="{{ region.region_id }}" {% if region.region_id == 'gangnam' %}selected{% endif %}>{{ region.name }}</option>
+            {% endfor %}
+          </select>
+
+          <label for="max-distance">이동 가능 반경 (km)</label>
+          <input id="max-distance" name="max_distance_km" type="number" min="0" step="any" value="6" required>
+          <button type="submit">추천 받기</button>
+        </form>
+        <p class="disclosure">수요 점수는 실제 통계가 아닌 시뮬레이션 데이터입니다. 거리는 지역 대표점 간 직선거리입니다.</p>
+      </section>
+      <section class="panel results" aria-labelledby="results-heading">
+        <div class="section-heading">
+          <h2 id="results-heading">추천 지역</h2>
+          <span id="result-source" class="source" hidden></span>
+        </div>
+        <p id="analysis-status" class="message" role="status" aria-live="polite">현재 위치와 이동 반경을 선택한 뒤 추천을 요청하세요.</p>
+        <ol id="recommendations" class="recommendations"></ol>
+      </section>
+      <section class="panel history" aria-labelledby="history-heading">
+        <h2 id="history-heading">최근 추천 이력</h2>
+        <p id="history-status" class="message" role="status">이력을 불러오는 중입니다.</p>
+        <ul id="history" class="history-list"></ul>
+      </section>
+      <section class="panel metrics-panel" aria-labelledby="metrics-heading">
+        <h2 id="metrics-heading">LLM 운영 지표</h2>
+        <p id="stats-status" class="message" role="status" hidden></p>
+        <dl class="metrics">
+          <div><dt>호출</dt><dd id="total_calls">–</dd></div>
+          <div><dt>호출 실패</dt><dd id="failed_calls">–</dd></div>
+          <div><dt>검증 폐기</dt><dd id="discarded_items">–</dd></div>
+          <div><dt>Fallback 실행</dt><dd id="fallback_count">–</dd></div>
+        </dl>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

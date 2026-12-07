@@ -1,0 +1,105 @@
+name: Taxi CI/CD
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      simulate_test_failure:
+        description: Intentionally fail one temporary test to verify the deployment gate
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Add temporary gate test for a manual drill
+        if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.simulate_test_failure }}
+        run: |
+          cat > tests/test_ci_gate_experiment.py <<'PY'
+          def test_intentional_ci_gate_failure():
+              assert False, "Intentional deployment gate drill"
+          PY
+      - name: Run pytest without network access
+        env:
+          FACTCHAT_API_KEY: ""
+          FACTCHAT_API_URL: ""
+          FACTCHAT_MODEL: ""
+        run: |
+          sudo --non-interactive unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- "$(command -v python)" -m pytest
+
+  build:
+    name: Build
+    needs: test
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check Docker Hub repository configuration
+        env:
+          DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY }}
+        run: |
+          if [ -z "$DOCKERHUB_REPOSITORY" ]; then
+            echo 'Set the DOCKERHUB_REPOSITORY repository variable.'
+            exit 1
+          fi
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ secrets.DOCKERHUB_USERNAME }}/${{ vars.DOCKERHUB_REPOSITORY }}:${{ github.sha }}
+          build-args: GIT_COMMIT_SHA=${{ github.sha }}
+
+  deploy:
+    name: Deploy
+    needs: build
+    if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+    runs-on: [self-hosted, linux, x64, taxi-deploy]
+    timeout-minutes: 15
+    environment: production
+    concurrency:
+      group: taxi-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Deploy and verify the release
+        env:
+          TAXI_IMAGE: ${{ secrets.DOCKERHUB_USERNAME }}/${{ vars.DOCKERHUB_REPOSITORY }}:${{ github.sha }}
+          TAXI_COMPOSE_PROJECT: ${{ vars.TAXI_COMPOSE_PROJECT }}
+          TAXI_PORT: ${{ vars.TAXI_PORT }}
+          TAXI_BIND_ADDRESS: ${{ vars.TAXI_BIND_ADDRESS }}
+          FACTCHAT_API_KEY: ${{ secrets.FACTCHAT_API_KEY }}
+          FACTCHAT_API_URL: ${{ vars.FACTCHAT_API_URL }}
+          FACTCHAT_MODEL: ${{ vars.FACTCHAT_MODEL }}
+        run: python3 -m scripts.deploy

@@ -1,0 +1,16 @@
+# Include only the files needed to build and run the web app.
+**
+!Dockerfile
+!requirements.txt
+!app/
+!app/**
+!resources/
+!resources/regions.json
+
+**/.env*
+**/*.pem
+**/*.key
+**/*.sqlite*
+**/*.db
+**/__pycache__
+**/*.py[cod]

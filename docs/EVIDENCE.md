@@ -1,0 +1,102 @@
+# STEP 9 제출 증빙 및 배포 절차
+
+## 확인한 저장소와 실행 기록
+
+| 항목 | 확인 결과 |
+|---|---|
+| GitHub 저장소 | [pppseochoa/OSS_HW06](https://github.com/pppseochoa/OSS_HW06). GitHub 연동으로 기본 브랜치가 `main`이고 Merge commit 방식이 허용됨을 확인했다. |
+| 로컬 브랜치 및 기준점 | 작업 시작 시 로컬 `main`은 `b7eba33`, 로컬의 `origin/main` 추적 참조는 `3e86238`이었다. GitHub에서 이름이 `main`인 브랜치를 확인했다. |
+| PR URL | 미생성. 승인 후 Feature branch를 Push하고 생성한다. |
+| Actions Run URL | 미확인. 원격 추적 커밋 `3e86238`의 push 이벤트를 조회했으나 실행 기록이 없었다. |
+| Branch Protection | 규칙 내용 미확인. 저장소의 Merge commit 허용 여부와 브랜치 보호 규칙은 별도로 확인한다. |
+| 서비스 URL 및 Version A/B | 미확인. 배포 주소, runner 상태, 운영 컨테이너가 아직 확인되지 않았다. |
+
+## 제출 전 점검
+
+| 요구사항 | 상태 및 증빙 |
+|---|---|
+| 전체 테스트 및 오프라인 실행 | 시작 시 52개 통과, 10개 RED였다. 로컬 GREEN 반영 후 외부 HTTP를 차단한 전체 pytest에서 62개 통과했다. Mock LLM과 임시 SQLite를 사용했다. |
+| 최소 3개 핵심 규칙 TDD 이력 | 위치 `eaf68a3` → `fbb0957`, 거리 `c87f0c3` → `bf07e29`, 이동 시간 `892eaf1` → `1d26156`, 후보 없음 `5438f6c` → `00ffaa7`. 거리 테스트 커밋 제목에는 위치라고 적혀 있지만 실제 변경은 `tests/test_distance.py`다. |
+| 리뷰 후 test → fix | RED 커밋 `b7eba33` 확인. GREEN 수정은 작업 폴더에서 검증했으며, 사용자 fix 커밋은 아직 없다. |
+| AGENTS.md, 개발 계획, README | `AGENTS.md`와 `docs/PLAN.md`가 기능 커밋보다 먼저 존재한다. [README](../README.md)에 설치·환경 변수·실행 명령이 있으며 실제 커밋에 포함해야 한다. |
+| Secret | `.env`의 Git 제외 및 미추적 상태를 확인했다. 로컬에서 도달 가능한 Git 객체 111개와 Git에 포함될 수 있는 작업 파일을 대상으로 검사한 현재 키 값과 공급자 토큰 패턴의 일치는 0건이었다. [STEP 8-1 리뷰](REVIEW.md)에서 기록한 노출 키의 폐기·교체 여부는 미확인이다. |
+| Docker와 Workflow | 예시 환경으로 Compose 설정을 렌더링했다. 로컬 테스트에서 PR 테스트, Test → Build → Deploy 의존성, Secret 범위 및 Rollback 계약을 확인했다. YAML을 파싱해 네트워크 격리 pytest 명령과 실패 실험의 기본값을 확인했다. Fake Docker CLI는 잘못된 SHA를 거부하고 이전 이미지로 돌아가면서 볼륨 삭제 명령을 사용하지 않았다. 실제 Docker 엔진 및 원격 Workflow 실행은 미확인이다. |
+| Working Tree | 변경·미추적 파일이 있다. 새 Workflow, Docker 파일, 앱 구현과 의존성은 사용자 커밋 전에는 runner가 읽을 수 없다. |
+
+## PR 설명 초안
+
+**제목** `Taxi Demand Advisor 웹 서비스와 CI/CD 통합`
+
+서울 택시 기사가 현재 위치와 이동 반경을 입력하면 시간대별 **모의 수요 점수**와 거리를 이용해 최대 3개 지역을 추천한다. FastAPI 대시보드, SQLite 추천 이력 및 운영 지표, Health Check를 제공한다.
+
+위치, 거리, 이동 시간, 후보 없음 규칙을 test → feat로 개발했다. LLM은 선별된 후보의 JSON 응답을 검증하고 JSON 형식 오류는 한 번 재시도한다. 호출 실패나 유효한 결과 없음 상태에서는 같은 후보를 이용해 규칙 기반 추천을 반환한다.
+
+PR에서는 Test가 실행된다. 허용된 `main` 실행에서는 Test 성공 후 SHA 태그 이미지를 Build하고, Build 성공 후 Deploy한다. Deploy는 HTTP 상태, 서비스·DB 상태, 예상 SHA를 확인하며 검증에 실패하면 이전 이미지로 복구한다. SQLite는 같은 Compose Named Volume을 유지한다.
+
+독립 Subagent 세 개가 [리뷰 Finding 9개](REVIEW.md)를 기록했다. 로컬 GREEN에서는 Test Gate와 Rollback을 구현하고, DB에 이미 쓰기 잠금이 있을 때 LLM 호출 전 요청을 중단하도록 수정했다. 외부 HTTP를 차단한 전체 pytest는 **62개 통과**였다. 원격 Checks와 운영 서비스 검증은 실제 실행 후 기록한다.
+
+## PR 및 최초 배포 절차
+
+1. `git switch -c feature/taxi-cicd`로 현재 변경을 유지한 채 로컬 브랜치를 만든다. `git status --short` 및 `git diff`를 확인하고 앱·테스트·Workflow·Docker·의존성·문서를 사용자 커밋에 포함한다. `.env`, SQLite 파일, 로컬 IDE 설정은 제외한다. 이미 커밋된 RED `b7eba33`과 GREEN fix를 각각 남긴다.
+2. GitHub의 `Settings → Rules → Rulesets` 및 `Settings → Branches`에서 `main` 보호와 필수 Checks를 확인한다. Merge commit 사용이 해당 규칙과 함께 허용되는지 확인한다.
+3. 별도 승인 후 `git push -u origin feature/taxi-cicd`를 실행한다. GitHub Pull requests에서 base `main`, compare `feature/taxi-cicd`를 선택하고 위 설명을 사용한다. CLI가 설치·인증된 환경에서는 `gh pr create --base main --head feature/taxi-cicd --body-file <PR_설명_파일>`로 생성할 수 있다.
+4. PR Test가 통과하면 별도 병합 승인을 받는다. GitHub의 **Create a merge commit**을 사용해 test → feat 및 test → fix 이력을 보존한다. CLI에서는 `gh pr checks <PR번호> --watch`와 `gh pr merge <PR번호> --merge`를 쓸 수 있다.
+5. 첫 정상 main 배포의 Actions에서 Test·Build·Deploy 성공을 확인한다. `/health`의 `status=ok`, `database=ok`, `version=<해당 실행의 전체 SHA>`를 확인해야 **Version A**로 기록할 수 있다.
+6. 대시보드에서 강남역·반경 6km 등의 예시 요청을 실행한다. 요청 ID, 출발 지역, 추천 결과, 당시 `/api/history`와 `/api/stats` 값을 보관한다. 배포 호스트에서 web 컨테이너가 `/var/lib/taxi`에 마운트한 Named Volume 이름도 기록한다.
+
+Git에 반영하지 않은 파일을 포함해야 하므로, 먼저 로컬에서 브랜치를 만든 뒤 다음처럼 테스트와 구현을 분리할 수 있다. 이미 커밋된 RED 파일은 다시 커밋할 필요가 없다.
+
+```powershell
+git switch -c feature/taxi-cicd
+git add -- tests/test_fallback.py tests/test_llm.py tests/test_llm_metrics.py tests/test_validation.py
+git commit -m "test: record LLM fallback and metrics contracts"
+git add -- app scripts Dockerfile compose.yml .dockerignore .gitignore .env.example .github/workflows/ci-cd.yml requirements.txt README.md docs/PLAN.md docs/REVIEW.md docs/EVIDENCE.md
+git diff --cached --check
+git diff --cached --name-only
+git commit -m "fix: complete reviewed web and deployment changes"
+```
+
+서비스 주소가 확인되면 아래와 같이 읽기 전용 증빙을 얻는다. 버전 A·B로 재배포할 때 같은 요청 ID와 같은 볼륨을 확인한다.
+
+```powershell
+$service = '<확인한 서비스 기본 URL>'
+curl.exe -fsS "$service/health"
+curl.exe -fsS "$service/api/history"
+curl.exe -fsS "$service/api/stats"
+```
+
+배포 호스트의 Linux 쉘에서는 같은 Compose 프로젝트에서 실행한다.
+
+```bash
+docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/taxi"}}{{.Name}}{{end}}{{end}}' "$(docker compose ps -q web)"
+```
+
+### 배포 환경 준비
+
+- 저장소 Actions secrets에 `DOCKERHUB_USERNAME`과 이미지 push/pull 권한이 있는 `DOCKERHUB_TOKEN`을 등록한다. Actions variables의 `DOCKERHUB_REPOSITORY`에는 계정 접두어를 뺀 Docker Hub Repository 이름을 등록한다.
+- `production` Environment에서 `FACTCHAT_API_KEY`를 Secret으로 등록하고, `FACTCHAT_API_URL`, `FACTCHAT_MODEL`은 Variables에 등록한다. 키를 비워 둔 환경은 Fallback으로 동작한다.
+- 배포 Linux x64 호스트에 Python 3.11 이상, Docker와 Compose 플러그인을 설치한다. 저장소 전용 self-hosted runner에 `taxi-deploy` 레이블을 추가하고 Docker 접근 권한을 확인한다. 필요한 경우 `production` 승인자를 설정한다.
+- 같은 `TAXI_COMPOSE_PROJECT`로 재배포한다. 기본 프로젝트 이름은 `taxi-demand-advisor`다. 기본 바인딩은 `127.0.0.1:8000`이므로 실제 접근 주소는 서버의 프록시나 네트워크 설정으로 확인한다. 볼륨 삭제 명령은 사용하지 않는다.
+
+## 의도적 실패 실험, 복구 및 영속성 확인
+
+**Version A가 배포됐고 기준 이력·지표·볼륨 이름을 확보한 다음에만 실행한다.** 원격 실험 전에 대상 브랜치와 실행 방식, 복구 절차를 검토하고 별도 승인을 받는다.
+
+1. Actions의 `Taxi CI/CD → Run workflow`에서 **main**을 선택하고 `simulate_test_failure=true`로 실행한다. CLI 명령은 `gh workflow run ci-cd.yml --ref main -F simulate_test_failure=true`다. runner의 임시 체크아웃에만 실패 테스트 하나를 만들므로 Git에 실패 파일이나 실패 커밋이 남지 않는다.
+2. 같은 main 수동 실행에서 옵션이 `false`라면 Build·Deploy가 실행 대상이다. 실험에서는 Test **Failure**, Build·Deploy **Skipped**, 로그의 `Intentional deployment gate drill`을 확인한다. PR에서 브랜치 조건으로 건너뛰어진 Build·Deploy는 실험 증빙으로 쓰지 않는다.
+3. 실험 직후 `/health`가 계속 Version A의 SHA인지 확인하고, 기준 이력·지표와 Named Volume이 그대로인지 비교한다.
+4. 옵션을 기본값 `false`로 두면 실험이 해제된다. **Version B**에는 새 SHA가 필요하므로 실험 증빙 문서에 결과를 추가하는 정상 PR을 승인 후 Push·병합한다. 또는 과제에서 실패 커밋을 별도로 요구한다면 보호 규칙을 확인하고 새로 승인받은 뒤 실험 절차를 정하며, 실제 실패 커밋의 철회에는 `git revert`를 사용한다.
+5. 새 main 실행에서 Test·Build·Deploy 성공과 새 `/health` SHA를 확인한다. Version B에서 새 추천을 생성하기 **전에** Version A와 같은 요청 ID의 이력, 누적 지표, `/var/lib/taxi`에 마운트된 Named Volume 이름을 비교한다.
+
+## 스크린샷 체크리스트
+
+| 증빙 | 촬영할 화면 |
+|---|---|
+| 필수 1. Test 실패 및 Build/Deploy Skipped | 승인한 main 실험의 Actions Summary 및 의도된 테스트 실패 로그. 같은 시점의 Version A Health Check도 보관한다. |
+| 필수 2. Test/Build/Deploy 성공 | 정상 main 배포의 Actions Summary. 세 Job의 상태와 실행 SHA가 보이도록 한다. |
+| 필수 3. 실제 웹 서비스 | 배포 URL과 추천이 표시된 대시보드. 시뮬레이션 데이터 표시와 추천 출처를 함께 캡처한다. |
+| PR 및 TDD | PR Checks와 Merge 화면, test → feat 및 test → fix Git 이력. |
+| LLM 및 Fallback | 실제 LLM 추천 출처. 키 없는 Fallback은 별도의 로컬 컨테이너나 테스트 환경에서 확인해 운영 Secret을 유지한다. |
+| 버전 및 데이터 | A/B의 Health Check SHA, 같은 요청 ID의 이력, 누적 지표 및 동일 Named Volume. |
+
+촬영 시 API 키·토큰과 환경 변수 출력은 포함하지 않는다. 실제 PR·Run·서비스 URL은 동작을 확인한 뒤 이 문서에 추가한다.
