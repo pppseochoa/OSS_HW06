@@ -115,3 +115,14 @@ docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/taxi"}}
 | 버전 및 데이터 | A/B의 Health Check SHA, 같은 요청 ID의 이력, 누적 지표 및 동일 Named Volume. |
 
 촬영 시 API 키·토큰과 환경 변수 출력은 포함하지 않는다. 실제 PR·Run·서비스 URL은 동작을 확인한 뒤 이 문서에 추가한다.
+
+## Test Gate 실험 결과
+
+- 실험 브랜치: ci/test-gate
+- 실패 커밋: [실제 실패 커밋 SHA]
+- Test: Failure
+- Build: Skipped
+- Deploy: Skipped
+- 배포 버전: 기존 Version A 유지
+- Actions Run URL: [실제 실행 기록 URL]
+- 실패 테스트 제거 및 전체 pytest 통과 확인
