@@ -25,6 +25,8 @@
 
 전용 브랜치 Push 방식으로 변경한 뒤에는 Workflow 계약 테스트를 포함해 전체 pytest **63개가 통과**했다. 이 변경에 대한 원격 Actions 실행과 실패 커밋 Push는 아직 수행하지 않았다.
 
+Windows Runner 전환은 로컬 Workflow 계약과 전체 pytest로 검증했다. 접근이 허용된 로컬 Docker Desktop 엔진의 운영체제는 `linux`였다. Windows runner 등록 및 원격 Deploy 재실행은 아직 확인하지 않았다.
+
 ## PR 설명 초안
 
 **제목** `Taxi Demand Advisor 웹 서비스와 CI/CD 통합`
@@ -67,18 +69,55 @@ curl.exe -fsS "$service/api/history"
 curl.exe -fsS "$service/api/stats"
 ```
 
-배포 호스트의 Linux 쉘에서는 같은 Compose 프로젝트에서 실행한다.
+배포 PC의 PowerShell에서 같은 Compose 프로젝트로 실행한다. `TAXI_COMPOSE_PROJECT`를 변경해 배포했다면 이 PowerShell에도 같은 값을 설정한다.
 
-```bash
-docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/taxi"}}{{.Name}}{{end}}{{end}}' "$(docker compose ps -q web)"
+```powershell
+$containerId = docker compose ps -q web
+$mounts = docker inspect --format '{{json .Mounts}}' $containerId | ConvertFrom-Json
+$mounts | Where-Object { $_.Destination -eq '/var/lib/taxi' } | Select-Object -ExpandProperty Name
 ```
 
 ### 배포 환경 준비
 
 - 저장소 Actions secrets에 `DOCKERHUB_USERNAME`과 이미지 push/pull 권한이 있는 `DOCKERHUB_TOKEN`을 등록한다. Actions variables의 `DOCKERHUB_REPOSITORY`에는 계정 접두어를 뺀 Docker Hub Repository 이름을 등록한다.
-- `production` Environment의 **Deployment branches and tags**에서 `main`만 허용한다. `FACTCHAT_API_KEY`는 해당 Environment의 Secret에 등록하고, `FACTCHAT_API_URL`, `FACTCHAT_MODEL`은 Variables에 등록한다. 키를 비워 둔 환경은 Fallback으로 동작한다.
-- 배포 Linux x64 호스트에 Python 3.11 이상, Docker와 Compose 플러그인을 설치한다. 저장소 전용 self-hosted runner에 `taxi-deploy` 레이블을 추가하고 Docker 접근 권한을 확인한다. 필요한 경우 `production` 승인자를 설정한다.
-- 같은 `TAXI_COMPOSE_PROJECT`로 재배포한다. 기본 프로젝트 이름은 `taxi-demand-advisor`다. 기본 바인딩은 `127.0.0.1:8000`이므로 실제 접근 주소는 서버의 프록시나 네트워크 설정으로 확인한다. 볼륨 삭제 명령은 사용하지 않는다.
+- `production` Environment의 **Deployment branches and tags**에서 `main`만 허용한다. `FACTCHAT_API_KEY`를 해당 Environment의 Secret에, `FACTCHAT_API_URL`과 `FACTCHAT_MODEL`을 Variables에 등록한다. 키를 비워 둔 환경은 Fallback으로 동작한다. 필요한 경우 `production` 승인자를 설정한다.
+- 같은 Docker Desktop 엔진과 같은 `TAXI_COMPOSE_PROJECT`로 재배포한다. 기본 프로젝트 이름은 `taxi-demand-advisor`, 기본 바인딩은 `127.0.0.1:8000`이다. 실제 접근 주소는 배포 PC의 포트나 프록시 설정으로 확인한다. Compose가 컨테이너의 `/var/lib/taxi`에 기존 Named Volume을 다시 연결한다. 볼륨 삭제 명령은 사용하지 않는다.
+
+#### Windows x64 Runner 설치
+
+1. Docker Desktop을 시작하고 Windows PowerShell에서 아래 명령을 실행한다. 엔진이 `windows`라면 Docker Desktop 메뉴에서 **Switch to Linux containers**를 선택한다. WSL 2 엔진을 사용하더라도 별도 Ubuntu 배포판은 필요 없다. [Docker Desktop 안내](https://docs.docker.com/desktop/features/wsl/#enable-docker-in-a-wsl-2-distribution)
+
+   ```powershell
+   docker info --format '{{.OSType}}'
+   docker compose version
+   ```
+
+2. GitHub 저장소의 **Settings → Actions → Runners → New self-hosted runner**에서 **Windows / x64**를 선택하고 화면에 표시된 최신 Runner ZIP을 받는다. 실제 다운로드 파일명과 해당 화면의 일회용 등록 토큰을 사용한다. Runner 설치 폴더는 저장소 밖에 둔다. [GitHub Runner 설치 안내](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)
+
+   ```powershell
+   $runnerDir = Join-Path $env:USERPROFILE 'actions-runner-taxi'
+   $runnerZip = Join-Path $env:USERPROFILE 'Downloads\actions-runner-win-x64-<version>.zip'
+   New-Item -ItemType Directory -Path $runnerDir -Force | Out-Null
+   Expand-Archive -LiteralPath $runnerZip -DestinationPath $runnerDir
+   Set-Location $runnerDir
+   .\config.cmd --url https://github.com/pppseochoa/OSS_HW06 --token '<등록 토큰>' --labels taxi-deploy
+   .\run.cmd
+   ```
+
+3. 등록 중 서비스 설치를 묻는 경우 이번 로컬 배포는 Docker Desktop을 실행한 같은 Windows 계정의 PowerShell에서 `run.cmd`를 직접 실행한다. 창을 열어 두고 터미널의 `Listening for Jobs`와 GitHub의 Runner `Idle` 상태를 확인한다. 레이블은 `self-hosted`, `windows`, `x64`, `taxi-deploy`가 표시되어야 한다.
+4. Deploy는 `actions/setup-python@v6`으로 Python 3.12를 설정한 뒤 PowerShell에서 `python -m scripts.deploy`를 실행한다. Windows self-hosted runner에서 Python을 처음 내려받아 설치할 때는 Runner의 설치 권한과 PATH의 7-Zip을 확인한다. [setup-python의 Windows Runner 요구사항](https://github.com/actions/setup-python/blob/main/docs/advanced-usage.md#using-setup-python-with-a-self-hosted-runner)
+
+#### Windows에서 정상 배포 확인
+
+1. 정상 변경이 `main`에 반영되면 **Actions → Taxi CI/CD**에서 해당 SHA의 Test·Build·Deploy가 모두 성공했는지 확인한다. Deploy 로그의 Docker Linux 엔진 검사와 `Verified deployment revision`을 확인한다.
+2. 배포한 Windows PC에서 PowerShell 명령을 실행한다. 호스트 포트를 변경했다면 `8000`을 실제 `TAXI_PORT`로 바꾼다. Health Check의 서비스·DB 상태와 전체 SHA가 Actions 실행과 일치하는지 확인한다.
+
+   ```powershell
+   curl.exe -fsS http://127.0.0.1:8000/health
+   Start-Process 'http://127.0.0.1:8000'
+   ```
+
+3. 브라우저에서 강남역과 반경 6km 등으로 추천을 요청한다. 추천 결과를 화면에 표시한 뒤 아래 스크린샷 체크리스트에 따라 확보한다.
 
 ## 의도적 실패 실험, 복구 및 영속성 확인
 
@@ -116,13 +155,13 @@ docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/taxi"}}
 
 촬영 시 API 키·토큰과 환경 변수 출력은 포함하지 않는다. 실제 PR·Run·서비스 URL은 동작을 확인한 뒤 이 문서에 추가한다.
 
-## Test Gate 실험 결과
+Windows에서는 각 화면을 열고 `Win+Shift+S`로 Actions 상태와 SHA가 보이는 영역을 캡처한다. 실제 서비스 화면은 주소창, 추천 결과, 추천 출처와 시뮬레이션 데이터 안내가 한 화면에 보이도록 캡처한다.
+
+## Test Gate 실험 기록 양식
 
 - 실험 브랜치: ci/test-gate
 - 실패 커밋: [실제 실패 커밋 SHA]
-- Test: Failure
-- Build: Skipped
-- Deploy: Skipped
-- 배포 버전: 기존 Version A 유지
+- 기대 결과: Test Failure, Build Skipped, Deploy Skipped
+- 배포 버전: [실험 전후에 확인한 SHA]
 - Actions Run URL: [실제 실행 기록 URL]
-- 실패 테스트 제거 및 전체 pytest 통과 확인
+- 실패 테스트 제거 및 전체 pytest: [확인 결과]

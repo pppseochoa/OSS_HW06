@@ -54,4 +54,15 @@ docker compose up --build -d
 
 기본 접속 주소는 `http://127.0.0.1:8000`입니다. Compose는 SQLite를 `taxi_data` Named Volume에 저장합니다. `TAXI_PORT`를 바꿔 호스트 포트를 설정할 수 있습니다.
 
-GitHub Actions는 PR의 테스트와 main의 Test → Build → Deploy를 분리합니다. 배포는 Linux x64의 전용 self-hosted runner에서 실행하며, 새 SHA의 Health Check가 실패하면 이전 이미지를 검증해 복구합니다. GitHub 설정, 배포 확인, 실패 실험과 스크린샷 절차는 [제출 증빙 문서](docs/EVIDENCE.md)에 있습니다.
+GitHub Actions의 Test와 Build는 Ubuntu GitHub-hosted runner에서, Deploy는 `taxi-deploy` 레이블이 있는 Windows x64 self-hosted runner에서 실행합니다. Deploy는 PowerShell과 Python 3.12를 사용하며, Docker Desktop의 Linux 엔진에 기존 Linux 이미지를 배포합니다.
+
+Runner를 시작하기 전에 같은 Windows 계정의 PowerShell에서 Docker에 접근할 수 있는지 확인합니다.
+
+```powershell
+docker info --format '{{.OSType}}'
+docker compose version
+```
+
+첫 명령의 결과는 `linux`여야 합니다. Docker Desktop이 WSL 2 엔진을 사용하더라도 별도의 Ubuntu 배포판은 필요하지 않습니다. [Docker Desktop WSL 2 안내](https://docs.docker.com/desktop/features/wsl/#enable-docker-in-a-wsl-2-distribution)
+
+새 SHA의 Health Check가 실패하면 이전 이미지를 검증해 복구합니다. 데이터 유지를 위해 같은 Docker Desktop 엔진과 `TAXI_COMPOSE_PROJECT`를 사용합니다. [Windows Runner 설치 및 스크린샷 절차](docs/EVIDENCE.md#배포-환경-준비)
