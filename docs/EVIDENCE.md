@@ -23,6 +23,8 @@
 | Docker와 Workflow | 예시 환경으로 Compose 설정을 렌더링했다. 로컬 테스트에서 PR 테스트, Test → Build → Deploy 의존성, Secret 범위 및 Rollback 계약을 확인했다. YAML을 파싱해 네트워크 격리 pytest 명령과 실패 실험의 기본값을 확인했다. Fake Docker CLI는 잘못된 SHA를 거부하고 이전 이미지로 돌아가면서 볼륨 삭제 명령을 사용하지 않았다. 실제 Docker 엔진 및 원격 Workflow 실행은 미확인이다. |
 | Working Tree | 변경·미추적 파일이 있다. 새 Workflow, Docker 파일, 앱 구현과 의존성은 사용자 커밋 전에는 runner가 읽을 수 없다. |
 
+Windows Runner 전환은 로컬 Workflow 계약과 전체 pytest로 검증했다. 접근이 허용된 로컬 Docker Desktop 엔진의 운영체제는 `linux`였다. Windows runner 등록 및 원격 Deploy 재실행은 아직 확인하지 않았다.
+
 ## PR 설명 초안
 
 **제목** `Taxi Demand Advisor 웹 서비스와 CI/CD 통합`
@@ -65,34 +67,69 @@ curl.exe -fsS "$service/api/history"
 curl.exe -fsS "$service/api/stats"
 ```
 
-배포 호스트의 Linux 쉘에서는 같은 Compose 프로젝트에서 실행한다.
+배포 PC의 PowerShell에서 같은 Compose 프로젝트로 실행한다. `TAXI_COMPOSE_PROJECT`를 변경해 배포했다면 이 PowerShell에도 같은 값을 설정한다.
 
-```bash
-docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/taxi"}}{{.Name}}{{end}}{{end}}' "$(docker compose ps -q web)"
+```powershell
+$containerId = docker compose ps -q web
+$mounts = docker inspect --format '{{json .Mounts}}' $containerId | ConvertFrom-Json
+$mounts | Where-Object { $_.Destination -eq '/var/lib/taxi' } | Select-Object -ExpandProperty Name
 ```
 
 ### 배포 환경 준비
 
 - 저장소 Actions secrets에 `DOCKERHUB_USERNAME`과 이미지 push/pull 권한이 있는 `DOCKERHUB_TOKEN`을 등록한다. Actions variables의 `DOCKERHUB_REPOSITORY`에는 계정 접두어를 뺀 Docker Hub Repository 이름을 등록한다.
-- `production` Environment에서 `FACTCHAT_API_KEY`를 Secret으로 등록하고, `FACTCHAT_API_URL`, `FACTCHAT_MODEL`은 Variables에 등록한다. 키를 비워 둔 환경은 Fallback으로 동작한다.
-- 배포 Linux x64 호스트에 Python 3.11 이상, Docker와 Compose 플러그인을 설치한다. 저장소 전용 self-hosted runner에 `taxi-deploy` 레이블을 추가하고 Docker 접근 권한을 확인한다. 필요한 경우 `production` 승인자를 설정한다.
-- 같은 `TAXI_COMPOSE_PROJECT`로 재배포한다. 기본 프로젝트 이름은 `taxi-demand-advisor`다. 기본 바인딩은 `127.0.0.1:8000`이므로 실제 접근 주소는 서버의 프록시나 네트워크 설정으로 확인한다. 볼륨 삭제 명령은 사용하지 않는다.
+- `production` Environment는 `main` 배포만 허용하도록 기존 제약을 확인한다. `FACTCHAT_API_KEY`를 해당 Environment의 Secret에, `FACTCHAT_API_URL`과 `FACTCHAT_MODEL`을 Variables에 등록한다. 키를 비워 둔 환경은 Fallback으로 동작한다.
+- 같은 Docker Desktop 엔진과 같은 `TAXI_COMPOSE_PROJECT`로 재배포한다. 기본 프로젝트 이름은 `taxi-demand-advisor`다. Compose가 컨테이너 안의 `/var/lib/taxi`에 기존 Named Volume을 다시 연결한다.
+
+#### Windows x64 Runner 설치
+
+1. Docker Desktop을 시작하고 Windows PowerShell에서 아래 명령을 실행한다. 엔진이 `windows`라면 Docker Desktop 메뉴에서 **Switch to Linux containers**를 선택한다. WSL 2 엔진을 사용하더라도 별도 Ubuntu 배포판은 필요 없다. [Docker Desktop 안내](https://docs.docker.com/desktop/features/wsl/#enable-docker-in-a-wsl-2-distribution)
+
+   ```powershell
+   docker info --format '{{.OSType}}'
+   docker compose version
+   ```
+
+2. GitHub 저장소의 **Settings → Actions → Runners → New self-hosted runner**에서 **Windows / x64**를 선택하고 화면에 표시된 최신 Runner ZIP을 받는다. 실제 다운로드 파일명과 해당 화면의 일회용 등록 토큰을 사용한다. Runner 설치 폴더는 저장소 밖에 둔다. [GitHub Runner 설치 안내](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)
+
+   ```powershell
+   $runnerDir = Join-Path $env:USERPROFILE 'actions-runner-taxi'
+   $runnerZip = Join-Path $env:USERPROFILE 'Downloads\actions-runner-win-x64-<version>.zip'
+   New-Item -ItemType Directory -Path $runnerDir -Force | Out-Null
+   Expand-Archive -LiteralPath $runnerZip -DestinationPath $runnerDir
+   Set-Location $runnerDir
+   .\config.cmd --url https://github.com/pppseochoa/OSS_HW06 --token '<등록 토큰>' --labels taxi-deploy
+   .\run.cmd
+   ```
+
+3. 등록 중 서비스 설치를 묻는 경우 이번 로컬 배포는 Docker Desktop을 실행한 같은 Windows 계정의 PowerShell에서 `run.cmd`를 직접 실행한다. 창을 열어 두고 터미널의 `Listening for Jobs`와 GitHub의 Runner `Idle` 상태를 확인한다. 레이블은 `self-hosted`, `windows`, `x64`, `taxi-deploy`가 표시되어야 한다.
+4. Deploy는 `actions/setup-python@v6`으로 Python 3.12를 설정한 뒤 PowerShell에서 `python -m scripts.deploy`를 실행한다. Windows self-hosted runner에서 Python을 처음 내려받아 설치할 때는 Runner의 설치 권한과 PATH의 7-Zip을 확인한다. [setup-python의 Windows Runner 요구사항](https://github.com/actions/setup-python/blob/main/docs/advanced-usage.md#using-setup-python-with-a-self-hosted-runner)
+
+#### Windows에서 정상 배포 확인
+
+1. 정상 변경이 `main`에 반영되면 **Actions → Taxi CI/CD**에서 해당 SHA의 Test·Build·Deploy가 모두 성공했는지 확인한다. Deploy 로그의 Docker Linux 엔진 검사와 `Verified deployment revision`을 확인한다.
+2. 배포한 Windows PC에서 PowerShell 명령을 실행한다. 호스트 포트를 변경했다면 `8000`을 실제 `TAXI_PORT`로 바꾼다. Health Check의 서비스·DB 상태와 전체 SHA가 Actions 실행과 일치하는지 확인한다.
+
+   ```powershell
+   curl.exe -fsS http://127.0.0.1:8000/health
+   Start-Process 'http://127.0.0.1:8000'
+   ```
+
+3. 브라우저에서 강남역과 반경 6km 등으로 추천을 요청한다. 추천 결과를 화면에 표시한 뒤 아래 스크린샷 체크리스트에 따라 확보한다.
 
 ## 의도적 실패 실험, 복구 및 영속성 확인
 
-**Version A가 배포됐고 기준 이력·지표·볼륨 이름을 확보한 다음에만 실행한다.** 원격 실험 전에 대상 브랜치와 실행 방식, 복구 절차를 검토하고 별도 승인을 받는다.
+**이 Workflow로 Version A를 배포하고 기준 이력·지표·볼륨 이름을 확보한 뒤에만 실행한다.** `production` Environment가 `main`만 허용하는지 확인하고 실험 브랜치 Push 승인을 받는다.
 
-1. Actions의 `Taxi CI/CD → Run workflow`에서 **main**을 선택하고 `simulate_test_failure=true`로 실행한다. CLI 명령은 `gh workflow run ci-cd.yml --ref main -F simulate_test_failure=true`다. runner의 임시 체크아웃에만 실패 테스트 하나를 만들므로 Git에 실패 파일이나 실패 커밋이 남지 않는다.
-2. 같은 main 수동 실행에서 옵션이 `false`라면 Build·Deploy가 실행 대상이다. 실험에서는 Test **Failure**, Build·Deploy **Skipped**, 로그의 `Intentional deployment gate drill`을 확인한다. PR에서 브랜치 조건으로 건너뛰어진 Build·Deploy는 실험 증빙으로 쓰지 않는다.
-3. 실험 직후 `/health`가 계속 Version A의 SHA인지 확인하고, 기준 이력·지표와 Named Volume이 그대로인지 비교한다.
-4. 옵션을 기본값 `false`로 두면 실험이 해제된다. **Version B**에는 새 SHA가 필요하므로 실험 증빙 문서에 결과를 추가하는 정상 PR을 승인 후 Push·병합한다. 또는 과제에서 실패 커밋을 별도로 요구한다면 보호 규칙을 확인하고 새로 승인받은 뒤 실험 절차를 정하며, 실제 실패 커밋의 철회에는 `git revert`를 사용한다.
-5. 새 main 실행에서 Test·Build·Deploy 성공과 새 `/health` SHA를 확인한다. Version B에서 새 추천을 생성하기 **전에** Version A와 같은 요청 ID의 이력, 누적 지표, `/var/lib/taxi`에 마운트된 Named Volume 이름을 비교한다.
+1. Version A의 전체 SHA에서 `git switch -c ci/test-gate <Version_A_SHA>`로 실험 브랜치를 만들고, 실패하는 테스트 하나만 별도 커밋한다. 승인 후 `git push -u origin ci/test-gate`를 실행한다.
+2. 해당 Push의 Actions Summary에서 Test **Failure**, Build·Deploy **Skipped**를 확인한다. 테스트가 뜻밖에 통과하면 Build 첫 단계에서 Docker Hub 인증과 이미지 게시 전에 중단한다. 실험 후 `/health`가 같은 Version A이고 이력·지표·Named Volume이 유지되는지 확인한다.
+3. 실험 브랜치에서 `git revert <실패_커밋_SHA>`로 실패 테스트를 제거한다. 실험 브랜치를 `main`에 병합하지 않는다. 별도 정상 PR을 main에 병합해 Version B를 배포하고 SHA와 기존 데이터를 비교한다.
 
 ## 스크린샷 체크리스트
 
 | 증빙 | 촬영할 화면 |
 |---|---|
-| 필수 1. Test 실패 및 Build/Deploy Skipped | 승인한 main 실험의 Actions Summary 및 의도된 테스트 실패 로그. 같은 시점의 Version A Health Check도 보관한다. |
+| 필수 1. Test 실패 및 Build/Deploy Skipped | 승인한 `ci/test-gate` Push의 Actions Summary, 실패 커밋 SHA 및 의도한 테스트가 실패한 로그. 같은 시점의 Version A Health Check도 보관한다. |
 | 필수 2. Test/Build/Deploy 성공 | 정상 main 배포의 Actions Summary. 세 Job의 상태와 실행 SHA가 보이도록 한다. |
 | 필수 3. 실제 웹 서비스 | 배포 URL과 추천이 표시된 대시보드. 시뮬레이션 데이터 표시와 추천 출처를 함께 캡처한다. |
 | PR 및 TDD | PR Checks와 Merge 화면, test → feat 및 test → fix Git 이력. |
@@ -101,13 +138,13 @@ docker inspect --format '{{range .Mounts}}{{if eq .Destination "/var/lib/taxi"}}
 
 촬영 시 API 키·토큰과 환경 변수 출력은 포함하지 않는다. 실제 PR·Run·서비스 URL은 동작을 확인한 뒤 이 문서에 추가한다.
 
-## Test Gate 실험 결과
+Windows에서는 각 화면을 열고 `Win+Shift+S`로 Actions 상태와 SHA가 보이는 영역을 캡처한다. 실제 서비스 화면은 주소창, 추천 결과, 추천 출처와 시뮬레이션 데이터 안내가 한 화면에 보이도록 캡처한다.
+
+## Test Gate 실험 기록 양식
 
 - 실험 브랜치: ci/test-gate
 - 실패 커밋: [실제 실패 커밋 SHA]
-- Test: Failure
-- Build: Skipped
-- Deploy: Skipped
-- 배포 버전: 기존 Version A 유지
+- 기대 결과: Test Failure, Build Skipped, Deploy Skipped
+- 배포 버전: [실험 전후에 확인한 SHA]
 - Actions Run URL: [실제 실행 기록 URL]
-- 실패 테스트 제거 및 전체 pytest 통과 확인
+- 실패 테스트 제거 및 전체 pytest: [확인 결과]
