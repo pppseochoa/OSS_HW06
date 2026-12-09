@@ -80,20 +80,27 @@ def test_ci_uses_windows_runner_only_for_deploy():
     assert jobs["deploy"]["runs-on"] == ["self-hosted", "windows", "x64", "taxi-deploy"]
 
 
-def test_deploy_prepares_python_and_checks_linux_engine_before_docker_login():
-    deploy = read_workflow()["jobs"]["deploy"]
+def test_deploy_checks_installed_python_and_linux_engine_before_docker_login():
+    jobs = read_workflow()["jobs"]
+    deploy = jobs["deploy"]
     steps = deploy["steps"]
-    setups = [
-        (index, step) for index, step in enumerate(steps)
+    python_setups = [
+        step for step in jobs["test"]["steps"]
         if step.get("uses", "").startswith("actions/setup-python@")
+    ]
+    assert [step["with"]["python-version"] for step in python_setups] == ["3.12"]
+    assert not any(step.get("uses", "").startswith("actions/setup-python@") for step in steps)
+    python_checks = [
+        (index, step) for index, step in enumerate(steps)
+        if "sys.version_info" in step.get("run", "")
     ]
     preflights = [
         (index, step) for index, step in enumerate(steps)
         if "docker info" in step.get("run", "")
     ]
-    assert len(setups) == 1, "Deploy must provision exactly one Python environment"
+    assert len(python_checks) == 1, "Deploy must verify the installed Python version"
     assert len(preflights) == 1, "Deploy must verify the Docker engine before login"
-    setup_index, setup = setups[0]
+    python_index, python_check = python_checks[0]
     preflight_index, preflight = preflights[0]
     login_index = next(
         index for index, step in enumerate(steps)
@@ -101,9 +108,15 @@ def test_deploy_prepares_python_and_checks_linux_engine_before_docker_login():
     )
 
     assert deploy["defaults"]["run"]["shell"] == "powershell"
-    assert setup["with"]["python-version"] == "3.12"
-    assert setup_index < preflight_index < login_index
+    assert python_index < preflight_index < login_index
+    assert "Get-Command python.exe" in python_check["run"]
+    assert "Select-Object -First 1" in python_check["run"]
+    assert "(3, 11)" in python_check["run"]
+    assert "Python executable was not found" in python_check["run"]
+    assert "Python 3.11 or later is required" in python_check["run"]
+    assert "TAXI_DEPLOY_PYTHON=" in python_check["run"]
+    assert "$env:GITHUB_ENV" in python_check["run"]
     assert "{{.OSType}}" in preflight["run"]
     assert "-ne 'linux'" in preflight["run"]
     assert "docker compose version" in preflight["run"]
-    assert steps[-1]["run"] == "python -m scripts.deploy"
+    assert steps[-1]["run"] == "& $env:TAXI_DEPLOY_PYTHON -m scripts.deploy"
