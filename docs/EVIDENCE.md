@@ -85,9 +85,11 @@ $mounts | Where-Object { $_.Destination -eq '/var/lib/taxi' } | Select-Object -E
 
 #### Windows x64 Runner 설치
 
-1. Docker Desktop을 시작하고 Windows PowerShell에서 아래 명령을 실행한다. 엔진이 `windows`라면 Docker Desktop 메뉴에서 **Switch to Linux containers**를 선택한다. WSL 2 엔진을 사용하더라도 별도 Ubuntu 배포판은 필요 없다. [Docker Desktop 안내](https://docs.docker.com/desktop/features/wsl/#enable-docker-in-a-wsl-2-distribution)
+1. Docker Desktop을 시작하고 Runner에 사용할 Windows 계정의 PowerShell에서 아래 명령을 실행한다. PATH에서 사전 설치된 Python 3.11 이상을 찾을 수 있어야 한다. 엔진이 `windows`라면 Docker Desktop 메뉴에서 **Switch to Linux containers**를 선택한다. WSL 2 엔진을 사용하더라도 별도 Ubuntu 배포판은 필요 없다. [Docker Desktop 안내](https://docs.docker.com/desktop/features/wsl/#enable-docker-in-a-wsl-2-distribution)
 
    ```powershell
+   Get-Command python.exe -CommandType Application | Select-Object -First 1
+   python --version
    docker info --format '{{.OSType}}'
    docker compose version
    ```
@@ -105,7 +107,7 @@ $mounts | Where-Object { $_.Destination -eq '/var/lib/taxi' } | Select-Object -E
    ```
 
 3. 등록 중 서비스 설치를 묻는 경우 이번 로컬 배포는 Docker Desktop을 실행한 같은 Windows 계정의 PowerShell에서 `run.cmd`를 직접 실행한다. 창을 열어 두고 터미널의 `Listening for Jobs`와 GitHub의 Runner `Idle` 상태를 확인한다. 레이블은 `self-hosted`, `windows`, `x64`, `taxi-deploy`가 표시되어야 한다.
-4. Deploy는 `actions/setup-python@v6`으로 Python 3.12를 설정한 뒤 PowerShell에서 `python -m scripts.deploy`를 실행한다. Windows self-hosted runner에서 Python을 처음 내려받아 설치할 때는 Runner의 설치 권한과 PATH의 7-Zip을 확인한다. [setup-python의 Windows Runner 요구사항](https://github.com/actions/setup-python/blob/main/docs/advanced-usage.md#using-setup-python-with-a-self-hosted-runner)
+4. Deploy의 **Verify installed Python** 단계가 실행 파일과 버전을 확인한다. Python이 없거나 3.11 미만이면 Docker Hub 인증 전에 오류를 표시한다. 성공하면 확인한 실행 파일로 `scripts.deploy`를 실행한다. Runner 계정의 PATH를 수정했다면 새 PowerShell에서 `.\run.cmd`를 다시 시작한다.
 
 #### Windows에서 정상 배포 확인
 
